@@ -1,0 +1,87 @@
+{% comment %}
+  Affilink - affiliate tracking (app embed)
+  The brand switches this on once: Online Store > Themes > Customize > App embeds.
+
+  Rules:
+  - Arriving with ?ref=CODE counts a click (once per browser session) and remembers the
+    influencer for the attribution window. A later click on another influencer's link
+    replaces it (last click wins) and restarts the window.
+  - While remembered, the code is saved on the cart (attribute "affiliate_ref"), so the
+    order is credited to the influencer - even if the shopper buys days later.
+    Once the window is over the tag is removed from the cart again.
+  - Clicks are sent to the app through Shopify's app proxy (/apps/affilink/click), so
+    the request stays on the store's own domain.
+{% endcomment %}
+<script>
+  (function () {
+    var ATTRIBUTION_DAYS = {{ block.settings.attribution_days | default: 7 | json }};
+    var COOKIE = "affilink_ref";
+    var CLICK_URL = "/apps/affilink/click";
+
+    function readCookie() {
+      var m = document.cookie.match(new RegExp("(?:^|; )" + COOKIE + "=([A-Z0-9]{1,40})"));
+      return m ? m[1] : null;
+    }
+    function writeCookie(ref) {
+      document.cookie = COOKIE + "=" + ref + "; path=/; max-age=" + ATTRIBUTION_DAYS * 86400 + "; SameSite=Lax";
+    }
+
+    var fromUrl = new URLSearchParams(window.location.search).get("ref");
+    if (fromUrl && /^[A-Za-z0-9]{1,40}$/.test(fromUrl)) {
+      fromUrl = fromUrl.toUpperCase();
+      writeCookie(fromUrl); // last click wins, window restarts
+
+      var key = "affilink_click_" + fromUrl;
+      var counted = false;
+      try {
+        counted = !!sessionStorage.getItem(key);
+        sessionStorage.setItem(key, "1");
+      } catch (e) {}
+      if (!counted) {
+        var params = new URLSearchParams({
+          ref: fromUrl,
+          path: window.location.pathname,
+          referrer: document.referrer || "",
+        });
+        fetch(CLICK_URL + "?" + params.toString(), { credentials: "omit", keepalive: true }).catch(function () {});
+      }
+    }
+
+    // Remembered influencer, or "" once the window is over (an empty value removes the
+    // tag from a cart that still has it, so late purchases aren't credited)
+    var ref = readCookie() || "";
+
+    // Only touch the cart when its tag doesn't already match
+    var root = (window.Shopify && window.Shopify.routes && window.Shopify.routes.root) || "/";
+    fetch(root + "cart.js", { credentials: "same-origin" })
+      .then(function (r) { return r.json(); })
+      .then(function (cart) {
+        var current = (cart && cart.attributes && cart.attributes.affiliate_ref) || "";
+        if (current === ref) return;
+        return fetch(root + "cart/update.js", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ attributes: { affiliate_ref: ref } }),
+        });
+      })
+      .catch(function () {});
+  })();
+</script>
+
+{% schema %}
+{
+  "name": "Affiliate tracking",
+  "target": "body",
+  "settings": [
+    {
+      "type": "range",
+      "id": "attribution_days",
+      "label": "Days an influencer gets credit after a click",
+      "min": 1,
+      "max": 60,
+      "step": 1,
+      "default": 7
+    }
+  ]
+}
+{% endschema %}

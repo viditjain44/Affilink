@@ -1,0 +1,6 @@
+# Tells `shopify app dev` how to run the backend (it serves the admin page and the API)
+roles = ["frontend", "backend"]
+webhooks_path = "/webhooks/app-uninstalled"
+
+[commands]
+dev = "npm run dev"

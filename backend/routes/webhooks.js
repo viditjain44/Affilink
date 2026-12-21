@@ -1,7 +1,10 @@
 const express = require("express");
 const router = express.Router();
+const Shop = require("../models/Shop");
 const Affiliate = require("../models/Affiliate");
+const Click = require("../models/Click");
 const Commission = require("../models/Commission");
+const Otp = require("../models/Otp");
 const verifyShopifyWebhook = require("../middleware/verifyShopifyWebhook");
 const { checkFirstOrder } = require("../services/customerHistory");
 const {
@@ -11,20 +14,21 @@ const {
   calculateCommission,
 } = require("../services/commissionCalculator");
 
-// Every webhook must have a valid Shopify signature
+// Topics and addresses are set in shopify.app.toml (sent to Shopify by `shopify app deploy`).
+// Every webhook must have a valid Shopify signature.
 router.use(verifyShopifyWebhook);
 
 // Finds which affiliate an order belongs to: tracking link first, then coupon code
-async function findAffiliateForOrder(order) {
+async function findAffiliateForOrder(shop, order) {
   const refAttr = (order.note_attributes || []).find((a) => a.name === "affiliate_ref");
   if (refAttr && refAttr.value) {
-    const byRef = await Affiliate.findOne({ refCode: String(refAttr.value).toUpperCase() });
+    const byRef = await Affiliate.findOne({ shop, refCode: String(refAttr.value).toUpperCase() });
     if (byRef) return { affiliate: byRef, source: "LINK" };
   }
 
   const codes = (order.discount_codes || []).map((d) => String(d.code).toUpperCase());
   if (codes.length) {
-    const byCoupon = await Affiliate.findOne({ couponCode: { $in: codes } });
+    const byCoupon = await Affiliate.findOne({ shop, couponCode: { $in: codes } });
     if (byCoupon) return { affiliate: byCoupon, source: "COUPON" };
   }
 
@@ -34,28 +38,31 @@ async function findAffiliateForOrder(order) {
 // POST /webhooks/orders-paid
 router.post("/orders-paid", async (req, res) => {
   try {
+    const { shop } = req;
     const order = req.shopifyPayload;
-    const { affiliate, source } = await findAffiliateForOrder(order);
+    const { affiliate, source } = await findAffiliateForOrder(shop, order);
 
     if (!affiliate || affiliate.status !== "ACTIVE") {
       return res.status(200).send("No active affiliate on this order");
     }
 
     // Already handled? (Shopify sometimes sends the same webhook twice)
-    if (await Commission.exists({ shopifyOrderId: String(order.id) })) {
+    if (await Commission.exists({ shop, shopifyOrderId: String(order.id) })) {
       return res.status(200).send("Already recorded");
     }
+
+    const shopDoc = await Shop.findOne({ shop }).lean();
+    const newCustomersOnly = Boolean(shopDoc?.settings?.newCustomersOnly);
 
     const orderBase = getOrderBase(order);
     const customerEmail = (order.email || "").toLowerCase();
     const isSelfReferral = customerEmail && customerEmail === affiliate.email;
 
-    // New vs returning customer. By default this is only recorded for the report;
-    // with COMMISSION_NEW_CUSTOMERS_ONLY=true returning customers earn no commission.
-    const newCustomersOnly = process.env.COMMISSION_NEW_CUSTOMERS_ONLY === "true";
+    // New vs returning customer. By default this is only shown in the report; with
+    // "new customers only" turned on, returning customers earn no commission.
     let firstOrder = { isNew: null, reason: "Not checked" };
     try {
-      firstOrder = await checkFirstOrder(order);
+      firstOrder = await checkFirstOrder(shop, order);
     } catch (err) {
       // Only matters when it decides the commission - then Shopify retries the webhook
       if (newCustomersOnly) throw err;
@@ -64,18 +71,19 @@ router.post("/orders-paid", async (req, res) => {
     const returning = newCustomersOnly && firstOrder.isNew === false;
 
     let flagReason;
-    if (isSelfReferral) flagReason = "Creator bought with their own link/code";
+    if (isSelfReferral) flagReason = "Influencer bought with their own link/code";
     else if (newCustomersOnly && firstOrder.isNew === null) {
       flagReason = `Couldn't confirm new customer: ${firstOrder.reason}`;
     }
 
     await Commission.create({
+      shop,
       affiliateId: affiliate._id,
       refCode: affiliate.refCode,
       shopifyOrderId: String(order.id),
       orderName: order.name,
       orderBase,
-      currency: order.currency || "INR",
+      currency: order.currency || shopDoc?.currency,
       taxesIncluded: Boolean(order.taxes_included),
       customerEmail,
       source,
@@ -89,7 +97,6 @@ router.post("/orders-paid", async (req, res) => {
 
     res.status(200).send(returning ? "Returning customer - no commission" : "Commission recorded");
   } catch (err) {
-    // Shopify sometimes sends the same webhook twice - ignore the duplicate
     if (err.code === 11000) return res.status(200).send("Already recorded");
     console.error("[orders-paid]", err);
     res.status(500).send("Error"); // Shopify will retry
@@ -100,7 +107,10 @@ router.post("/orders-paid", async (req, res) => {
 router.post("/refunds-create", async (req, res) => {
   try {
     const refund = req.shopifyPayload;
-    const commission = await Commission.findOne({ shopifyOrderId: String(refund.order_id) });
+    const commission = await Commission.findOne({
+      shop: req.shop,
+      shopifyOrderId: String(refund.order_id),
+    });
     if (!commission) return res.status(200).send("No commission for this order");
 
     const refundId = String(refund.id);
@@ -114,7 +124,7 @@ router.post("/refunds-create", async (req, res) => {
     );
 
     if (commission.status === "PAID") {
-      // Money already sent - flag it so you can adjust the next payout manually
+      // Money already sent (older records) - flag it so the brand can adjust manually
       commission.needsReview = true;
       commission.flagReason = "Order refunded after commission was paid";
     } else if (commission.status !== "REVERSED") {
@@ -138,7 +148,7 @@ router.post("/refunds-create", async (req, res) => {
 router.post("/orders-cancelled", async (req, res) => {
   try {
     const order = req.shopifyPayload;
-    const commission = await Commission.findOne({ shopifyOrderId: String(order.id) });
+    const commission = await Commission.findOne({ shop: req.shop, shopifyOrderId: String(order.id) });
     if (!commission) return res.status(200).send("No commission for this order");
 
     if (commission.status === "PAID") {
@@ -153,6 +163,70 @@ router.post("/orders-cancelled", async (req, res) => {
     res.status(200).send("Cancellation processed");
   } catch (err) {
     console.error("[orders-cancelled]", err);
+    res.status(500).send("Error");
+  }
+});
+
+// POST /webhooks/app-uninstalled - the brand removed the app.
+// Access is gone, so drop the tokens. The data stays until Shopify sends shop/redact
+// (about 48 hours later), in case the brand reinstalls.
+router.post("/app-uninstalled", async (req, res) => {
+  try {
+    await Shop.updateOne(
+      { shop: req.shop },
+      {
+        $set: { uninstalledAt: new Date() },
+        $unset: { accessToken: 1, accessTokenExpiresAt: 1, refreshToken: 1, refreshTokenExpiresAt: 1 },
+      }
+    );
+    res.status(200).send("OK");
+  } catch (err) {
+    console.error("[app-uninstalled]", err);
+    res.status(500).send("Error");
+  }
+});
+
+// POST /webhooks/compliance - the three privacy webhooks every public app must handle
+router.post("/compliance", async (req, res) => {
+  const topic = req.get("X-Shopify-Topic");
+  const { shop } = req;
+  const payload = req.shopifyPayload;
+
+  try {
+    if (topic === "customers/data_request") {
+      // A customer asked the brand for their data. We hold their email and order
+      // number on commissions; log what we have so it can be sent to the brand.
+      const email = String(payload.customer?.email || "").toLowerCase();
+      const count = email ? await Commission.countDocuments({ shop, customerEmail: email }) : 0;
+      console.log(`[compliance] data request for a customer of ${shop}: ${count} commission record(s)`);
+    } else if (topic === "customers/redact") {
+      // Remove the customer's email from our records (the order stays, anonymous)
+      const email = String(payload.customer?.email || "").toLowerCase();
+      const orderIds = (payload.orders_to_redact || []).map(String);
+      await Commission.updateMany(
+        {
+          shop,
+          $or: [
+            ...(email ? [{ customerEmail: email }] : []),
+            ...(orderIds.length ? [{ shopifyOrderId: { $in: orderIds } }] : []),
+          ],
+        },
+        { $unset: { customerEmail: 1 } }
+      );
+    } else if (topic === "shop/redact") {
+      // 48 hours after uninstall: delete everything about this store
+      const affiliates = await Affiliate.find({ shop }).select("_id").lean();
+      await Promise.all([
+        Commission.deleteMany({ shop }),
+        Click.deleteMany({ shop }),
+        Otp.deleteMany({ affiliateId: { $in: affiliates.map((a) => a._id) } }),
+      ]);
+      await Affiliate.deleteMany({ shop });
+      await Shop.deleteOne({ shop });
+    }
+    res.status(200).send("OK");
+  } catch (err) {
+    console.error(`[compliance ${topic}]`, err);
     res.status(500).send("Error");
   }
 });

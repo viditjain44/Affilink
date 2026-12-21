@@ -30,7 +30,7 @@ function smtpTransporter() {
 
 async function sendEmail({ to, toName, subject, html, text }) {
   const senderEmail = process.env.OTP_SENDER_EMAIL;
-  const senderName = process.env.OTP_SENDER_NAME || "Xtovia";
+  const senderName = process.env.OTP_SENDER_NAME || "Affilink";
   const useSmtp = process.env.BREVO_SMTP_USER && process.env.BREVO_SMTP_KEY;
   const apiKey = process.env.BREVO_API_KEY;
   if (!senderEmail || (!useSmtp && !apiKey)) {
@@ -72,16 +72,17 @@ async function sendEmail({ to, toName, subject, html, text }) {
   }
 }
 
-async function sendLoginCode({ to, name, code, minutes }) {
+async function sendLoginCode({ to, name, brandName, code, minutes }) {
   const greeting = name ? `Hi ${escapeHtml(name)},` : "Hi,";
+  const brand = brandName || process.env.OTP_SENDER_NAME || "Affilink";
   await sendEmail({
     to,
     toName: name,
-    subject: `${code} is your Xtovia affiliate login code`,
-    text: `${name ? `Hi ${name},` : "Hi,"}\n\nYour login code is ${code}. It expires in ${minutes} minutes.\n\nIf you didn't ask for this, you can ignore this email.\n\nXtovia`,
+    subject: `${code} is your ${brand} affiliate login code`,
+    text: `${name ? `Hi ${name},` : "Hi,"}\n\nYour login code is ${code}. It expires in ${minutes} minutes.\n\nIf you didn't ask for this, you can ignore this email.\n\n${brand}`,
     html: `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;color:#1a1a1a;max-width:440px">
   <p>${greeting}</p>
-  <p>Your Xtovia affiliate login code is:</p>
+  <p>Your ${escapeHtml(brand)} affiliate login code is:</p>
   <p style="font-size:30px;font-weight:700;letter-spacing:6px;margin:16px 0">${code}</p>
   <p>It expires in ${minutes} minutes.</p>
   <p style="color:#6b6b6b;font-size:13px">If you didn't ask for this, you can ignore this email.</p>

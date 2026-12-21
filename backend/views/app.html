@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="shopify-api-key" content="%SHOPIFY_API_KEY%" />
+  <title>Affilink</title>
+  <script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"></script>
+  <script src="https://cdn.shopify.com/shopifycloud/polaris-1.js"></script>
+  <style>
+    /* Small layout helpers; everything visual comes from Polaris */
+    [hidden] { display: none !important; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
+    .nowrap { white-space: nowrap; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <s-app-nav>
+    <s-link href="/app" rel="home">Influencers</s-link>
+    <s-link href="/app/review">Review</s-link>
+    <s-link href="/app/settings">Settings</s-link>
+  </s-app-nav>
+
+  <!-- ================= Influencers (home) ================= -->
+  <s-page id="page-home" heading="Influencers" hidden>
+    <s-button slot="primary-action" variant="primary" commandFor="generate-modal" command="--show">
+      Generate link
+    </s-button>
+
+    <s-banner id="setup-banner" tone="info" heading="Turn on tracking in your store" dismissible hidden>
+      <s-paragraph>
+        Clicks and orders from influencer links are only counted after you switch on
+        <s-text type="strong">Affiliate tracking</s-text> in your theme's App embeds.
+      </s-paragraph>
+      <s-button slot="secondary-actions" id="setup-open-theme">Open theme editor</s-button>
+    </s-banner>
+
+    <s-banner id="home-error" tone="critical" hidden></s-banner>
+
+    <s-section>
+      <s-grid gridTemplateColumns="repeat(auto-fit, minmax(150px, 1fr))" gap="base" id="stats">
+        <!-- filled by renderStats() -->
+      </s-grid>
+    </s-section>
+
+    <s-section heading="Influencer links" padding="none">
+      <s-box padding="base">
+        <s-text-field id="search" label="Search" labelAccessibilityVisibility="exclusive"
+          icon="search" placeholder="Search by name, email or code" autocomplete="off"></s-text-field>
+      </s-box>
+      <s-table id="affiliate-table" loading>
+        <s-table-header-row>
+          <s-table-header listSlot="primary">Influencer</s-table-header>
+          <s-table-header listSlot="secondary">Status</s-table-header>
+          <s-table-header listSlot="labeled" format="numeric">Clicks</s-table-header>
+          <s-table-header listSlot="labeled" format="numeric">Orders</s-table-header>
+          <s-table-header listSlot="labeled" format="currency">Sales</s-table-header>
+          <s-table-header listSlot="labeled" format="currency">To pay</s-table-header>
+          <s-table-header listSlot="labeled" format="currency">Pending</s-table-header>
+          <s-table-header listSlot="inline">Link</s-table-header>
+        </s-table-header-row>
+        <s-table-body id="affiliate-rows"></s-table-body>
+      </s-table>
+      <s-box padding="large" id="affiliate-empty" hidden>
+        <s-stack alignItems="center" gap="small">
+          <s-heading>No influencer links yet</s-heading>
+          <s-paragraph>Generate a link for an influencer to start tracking their clicks and orders.</s-paragraph>
+          <s-button variant="primary" commandFor="generate-modal" command="--show">Generate link</s-button>
+        </s-stack>
+      </s-box>
+    </s-section>
+  </s-page>
+
+  <!-- Generate link -->
+  <s-modal id="generate-modal" heading="Generate influencer link">
+    <s-stack gap="base" id="generate-form">
+      <s-banner id="generate-error" tone="critical" hidden></s-banner>
+      <s-text-field id="g-name" label="Full name" required autocomplete="off"></s-text-field>
+      <s-email-field id="g-email" label="Email" required autocomplete="off"
+        details="The influencer logs in to see their orders with this email."></s-email-field>
+      <s-text-field id="g-mobile" label="Mobile (optional)" autocomplete="off"
+        details="10 digits for India, or + and country code."></s-text-field>
+      <s-text-field id="g-instagram" label="Instagram username (optional)" prefix="@" autocomplete="off"></s-text-field>
+      <s-number-field id="g-rate" label="Commission" suffix="%" min="0" max="100" step="0.5"></s-number-field>
+    </s-stack>
+    <s-stack gap="base" id="generate-result" hidden>
+      <s-banner id="generate-result-banner" tone="success"></s-banner>
+      <s-text-field id="r-link" label="Affiliate link" readOnly></s-text-field>
+      <s-text-field id="r-code" label="Discount code" readOnly></s-text-field>
+      <s-banner id="generate-warning" tone="warning" hidden></s-banner>
+    </s-stack>
+    <s-button slot="secondary-actions" id="generate-close" commandFor="generate-modal" command="--hide">Close</s-button>
+    <s-button slot="primary-action" variant="primary" id="generate-submit">Generate link</s-button>
+    <s-button slot="primary-action" variant="primary" id="generate-copy" hidden>Copy link</s-button>
+  </s-modal>
+
+  <!-- One influencer -->
+  <s-modal id="affiliate-modal" heading="Influencer">
+    <s-stack gap="base">
+      <s-banner id="a-error" tone="critical" hidden></s-banner>
+      <s-stack gap="small-200">
+        <s-text type="strong" id="a-name"></s-text>
+        <s-text color="subdued" id="a-contact"></s-text>
+      </s-stack>
+      <s-text-field id="a-link" label="Affiliate link" readOnly></s-text-field>
+      <s-stack direction="inline" gap="base">
+        <s-button id="a-copy-link" icon="clipboard">Copy link</s-button>
+        <s-button id="a-copy-code" icon="clipboard">Copy code</s-button>
+        <s-button id="a-retry-discount" hidden>Create discount code</s-button>
+      </s-stack>
+      <s-number-field id="a-rate" label="Commission" suffix="%" min="0" max="100" step="0.5"
+        details="Changes apply to new orders only."></s-number-field>
+      <s-section heading="Payout details" id="a-payout">
+        <s-paragraph id="a-payout-text"></s-paragraph>
+      </s-section>
+    </s-stack>
+    <s-button slot="secondary-actions" id="a-toggle-status"></s-button>
+    <s-button slot="primary-action" variant="primary" id="a-save">Save</s-button>
+  </s-modal>
+
+  <!-- ================= Review ================= -->
+  <s-page id="page-review" heading="Review" hidden>
+    <s-banner id="review-error" tone="critical" hidden></s-banner>
+    <s-section>
+      <s-paragraph>
+        Commissions are approved automatically after the approval wait in Settings.
+        Orders that need a look (an influencer buying with their own code, a refund after
+        approval) stay here until you approve or reverse them.
+      </s-paragraph>
+      <s-box paddingBlockStart="base">
+        <s-choice-list id="review-view" label="Show" labelAccessibilityVisibility="exclusive">
+          <s-choice value="review" selected>Needs review</s-choice>
+          <s-choice value="all">All orders</s-choice>
+        </s-choice-list>
+      </s-box>
+    </s-section>
+    <s-section padding="none">
+      <s-table id="review-table" loading>
+        <s-table-header-row>
+          <s-table-header listSlot="primary">Order</s-table-header>
+          <s-table-header listSlot="secondary">Status</s-table-header>
+          <s-table-header listSlot="labeled">Influencer</s-table-header>
+          <s-table-header listSlot="labeled" format="currency">Order amount</s-table-header>
+          <s-table-header listSlot="labeled" format="currency">Commission</s-table-header>
+          <s-table-header listSlot="labeled">Note</s-table-header>
+          <s-table-header listSlot="inline">Actions</s-table-header>
+        </s-table-header-row>
+        <s-table-body id="review-rows"></s-table-body>
+      </s-table>
+      <s-box padding="large" id="review-empty" hidden>
+        <s-stack alignItems="center"><s-paragraph>Nothing to review.</s-paragraph></s-stack>
+      </s-box>
+    </s-section>
+  </s-page>
+
+  <!-- ================= Settings ================= -->
+  <s-page id="page-settings" heading="Settings" hidden>
+    <s-button slot="primary-action" variant="primary" id="settings-save">Save</s-button>
+    <s-banner id="settings-error" tone="critical" hidden></s-banner>
+
+    <s-section heading="Brand">
+      <s-stack gap="base">
+        <s-text-field id="s-brand" label="Brand name"
+          details="Influencers type this name to log in and see their orders."></s-text-field>
+        <s-text-field id="s-landing" label="Landing page"
+          details="Where influencer links open, e.g. /products/your-best-seller. Use / for the home page."></s-text-field>
+      </s-stack>
+    </s-section>
+
+    <s-section heading="Commission">
+      <s-stack gap="base">
+        <s-number-field id="s-rate" label="Default commission" suffix="%" min="0" max="100" step="0.5"
+          details="Used for new influencers. You can change it per influencer."></s-number-field>
+        <s-number-field id="s-hold" label="Approval wait" suffix="days" min="0" max="365" step="1"
+          details="Commissions are approved this many days after the order, so returns can come in first."></s-number-field>
+        <s-checkbox id="s-new-only" label="Only pay commission on a customer's first order"
+          details="Orders from customers who bought before are recorded with no commission."></s-checkbox>
+      </s-stack>
+    </s-section>
+
+    <s-section heading="Customer discount">
+      <s-number-field id="s-coupon" label="Discount with an influencer's code" suffix="%" min="0" max="100" step="1"
+        details="Set to 0 for tracking-only links without a discount code. Changes apply to links generated after saving."></s-number-field>
+    </s-section>
+
+    <s-section heading="Store tracking">
+      <s-stack gap="base">
+        <s-paragraph>
+          Tracking counts clicks on influencer links and remembers the influencer until the
+          shopper buys. Switch on <s-text type="strong">Affiliate tracking</s-text> under
+          App embeds in your theme editor, then save the theme.
+        </s-paragraph>
+        <s-button id="settings-open-theme">Open theme editor</s-button>
+      </s-stack>
+    </s-section>
+  </s-page>
+
+<script>
+(function () {
+  "use strict";
+
+  var API_KEY = document.querySelector('meta[name="shopify-api-key"]').content;
+
+  // One HTML file serves every screen; keep only the current one in the page so the
+  // Shopify title bar shows the right heading and actions
+  var PAGE = route();
+  ["home", "review", "settings"].forEach(function (p) {
+    var el = document.getElementById("page-" + p);
+    if (p === PAGE) el.hidden = false;
+    else el.remove();
+  });
+  if (PAGE !== "home") {
+    ["generate-modal", "affiliate-modal"].forEach(function (id) { document.getElementById(id).remove(); });
+  }
+  var state = { shop: null, rows: [], current: null, currency: "INR" };
+
+  // ---------- helpers ----------
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function money(n, currency) {
+    try {
+      return new Intl.NumberFormat(undefined, { style: "currency", currency: currency || state.currency, maximumFractionDigits: 2 }).format(n || 0);
+    } catch (e) { return (currency || state.currency) + " " + (n || 0); }
+  }
+  function count(n) { return new Intl.NumberFormat().format(n || 0); }
+  function toast(msg, isError) { shopify.toast.show(msg, isError ? { isError: true } : undefined); }
+  function showError(el, err) {
+    el.textContent = err && err.message ? err.message : String(err || "Something went wrong");
+    el.hidden = false;
+  }
+
+  // Every API call carries a fresh Shopify ID token. On 401 with the retry header
+  // the token was too old - get a new one and try once more.
+  async function api(path, options, retried) {
+    options = options || {};
+    var token = await shopify.idToken();
+    var res = await fetch(path, {
+      method: options.method || "GET",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    });
+    if (res.status === 401 && res.headers.get("X-Shopify-Retry-Invalid-Session-Request") && !retried) {
+      return api(path, options, true);
+    }
+    var data = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(data.message || "Request failed (" + res.status + ")");
+    return data;
+  }
+
+  async function copy(text, label) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (e) {
+      var ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      document.execCommand("copy"); ta.remove();
+    }
+    toast((label || "Copied") + " copied");
+  }
+
+  // Theme editor with the app embed ready to switch on
+  function openThemeEditor() {
+    if (!state.shop) return;
+    var url = "https://" + state.shop + "/admin/themes/current/editor?context=apps&activateAppId=" +
+      encodeURIComponent(API_KEY + "/affiliate-tracking");
+    window.open(url, "_top");
+  }
+
+  // ---------- Influencers ----------
+  function statTile(label, value) {
+    return '<s-box padding="base" background="base" border="base" borderRadius="base">' +
+      '<s-stack gap="small-300"><s-text color="subdued">' + esc(label) + "</s-text>" +
+      '<s-heading>' + esc(value) + "</s-heading></s-stack></s-box>";
+  }
+
+  function renderStats(t) {
+    $("stats").innerHTML =
+      statTile("Influencer links", count(t.linksGenerated)) +
+      statTile("Clicks", count(t.clicks)) +
+      statTile("Orders", count(t.orders)) +
+      statTile("Sales", money(t.sales)) +
+      statTile("Commission earned", money(t.commission)) +
+      statTile("Ready to pay", money(t.approvedCommission));
+  }
+
+  function renderRows() {
+    var q = ($("search").value || "").trim().toLowerCase();
+    var rows = state.rows.filter(function (r) {
+      return !q || [r.name, r.email, r.refCode, r.discountCode, r.instagramUsername].join(" ").toLowerCase().indexOf(q) !== -1;
+    });
+
+    $("affiliate-empty").hidden = state.rows.length > 0;
+    $("affiliate-table").hidden = state.rows.length === 0;
+
+    $("affiliate-rows").innerHTML = rows.map(function (r) {
+      var status = r.status === "ACTIVE"
+        ? '<s-badge tone="success">Active</s-badge>'
+        : '<s-badge>Paused</s-badge>';
+      return '<s-table-row clickDelegate="open-' + r.id + '">' +
+        '<s-table-cell><s-stack gap="small-500">' +
+          '<s-link id="open-' + r.id + '" data-open="' + r.id + '">' + esc(r.name) + "</s-link>" +
+          '<s-text color="subdued">' + esc(r.email) + (r.discountCode ? " · " + esc(r.discountCode) : "") + "</s-text>" +
+        "</s-stack></s-table-cell>" +
+        "<s-table-cell>" + status + "</s-table-cell>" +
+        "<s-table-cell>" + count(r.clicks) + "</s-table-cell>" +
+        "<s-table-cell>" + count(r.orders) + "</s-table-cell>" +
+        "<s-table-cell>" + money(r.sales) + "</s-table-cell>" +
+        "<s-table-cell>" + money(r.approvedCommission) + "</s-table-cell>" +
+        "<s-table-cell>" + money(r.pendingCommission) + "</s-table-cell>" +
+        '<s-table-cell><s-button variant="tertiary" icon="clipboard" data-copy="' + r.id + '" accessibilityLabel="Copy link for ' + esc(r.name) + '">Copy</s-button></s-table-cell>' +
+        "</s-table-row>";
+    }).join("");
+  }
+
+  async function loadReport() {
+    $("affiliate-table").loading = true;
+    try {
+      var data = await api("/api/admin/report");
+      state.currency = data.currency || state.currency;
+      state.rows = data.affiliates;
+      renderStats(data.totals);
+      renderRows();
+    } catch (err) {
+      showError($("home-error"), err);
+    } finally {
+      $("affiliate-table").loading = false;
+    }
+  }
+
+  function resetGenerateForm() {
+    ["g-name", "g-email", "g-mobile", "g-instagram"].forEach(function (id) { $(id).value = ""; $(id).error = ""; });
+    $("g-rate").value = state.settings ? String(state.settings.commissionRate) : "";
+    $("generate-error").hidden = true;
+    $("generate-form").hidden = false;
+    $("generate-result").hidden = true;
+    $("generate-submit").hidden = false;
+    $("generate-copy").hidden = true;
+  }
+
+  async function generateLink() {
+    var btn = $("generate-submit");
+    var name = $("g-name").value.trim();
+    var email = $("g-email").value.trim();
+    $("g-name").error = name ? "" : "Enter the influencer's name";
+    $("g-email").error = email ? "" : "Enter the influencer's email";
+    if (!name || !email) return;
+
+    btn.loading = true;
+    $("generate-error").hidden = true;
+    try {
+      var r = await api("/api/admin/affiliates", {
+        method: "POST",
+        body: {
+          fullName: name,
+          email: email,
+          mobile: $("g-mobile").value.trim(),
+          instagramUsername: $("g-instagram").value.trim(),
+          commissionRate: $("g-rate").value,
+        },
+      });
+      $("generate-result-banner").textContent = r.existed
+        ? r.name + " already has a link - here it is."
+        : "Link created for " + r.name + ". Send it to them.";
+      $("generate-result-banner").tone = r.existed ? "info" : "success";
+      $("r-link").value = r.link;
+      $("r-code").value = r.discountCode || "No discount code (tracking-only link)";
+      $("generate-warning").hidden = !r.discountError;
+      $("generate-warning").textContent = r.discountError || "";
+      $("generate-form").hidden = true;
+      $("generate-result").hidden = false;
+      btn.hidden = true;
+      $("generate-copy").hidden = false;
+      $("generate-copy").dataset.link = r.link;
+      loadReport();
+    } catch (err) {
+      showError($("generate-error"), err);
+    } finally {
+      btn.loading = false;
+    }
+  }
+
+  function payoutText(p) {
+    p = p || {};
+    var parts = [];
+    if (p.upiId) parts.push("UPI: " + p.upiId);
+    if (p.accountNumber) parts.push("Bank: " + (p.accountHolderName || "") + " · A/c " + p.accountNumber + (p.ifsc ? " · IFSC " + p.ifsc : ""));
+    return parts.length ? parts.join("\n") : "The influencer hasn't added payout details yet.";
+  }
+
+  function openAffiliate(id) {
+    var r = state.rows.find(function (x) { return String(x.id) === String(id); });
+    if (!r) return;
+    state.current = r;
+    $("a-error").hidden = true;
+    $("a-name").textContent = r.name + (r.instagramUsername ? "  @" + r.instagramUsername : "");
+    $("a-contact").textContent = [r.email, r.mobile].filter(Boolean).join(" · ");
+    $("a-link").value = r.link;
+    $("a-copy-code").hidden = !r.discountCode;
+    $("a-retry-discount").hidden = Boolean(r.discountCode) || !(state.settings && state.settings.couponPercent > 0);
+    $("a-rate").value = String(r.commissionRate);
+    $("a-payout-text").textContent = payoutText(r.payoutDetails);
+    $("a-toggle-status").textContent = r.status === "ACTIVE" ? "Pause influencer" : "Activate influencer";
+    $("a-toggle-status").tone = r.status === "ACTIVE" ? "critical" : "auto";
+    shopify.modal.show("affiliate-modal");
+  }
+
+  async function updateAffiliate(body, btn) {
+    var r = state.current;
+    btn.loading = true;
+    $("a-error").hidden = true;
+    try {
+      var result = await api("/api/admin/affiliates/" + r.id, { method: "PATCH", body: body });
+      if (result.discountError) toast(result.discountError, true);
+      shopify.modal.hide("affiliate-modal");
+      toast("Saved");
+      loadReport();
+    } catch (err) {
+      showError($("a-error"), err);
+    } finally {
+      btn.loading = false;
+    }
+  }
+
+  // ---------- Review ----------
+  function reviewView() {
+    var el = $("review-view");
+    var v = el.values || (el.value ? [el.value] : null);
+    return v && v[0] === "all" ? "all" : "review";
+  }
+
+  var STATUS_BADGE = {
+    PENDING: '<s-badge tone="warning">Pending</s-badge>',
+    APPROVED: '<s-badge tone="success">Approved</s-badge>',
+    PAID: '<s-badge tone="info">Paid</s-badge>',
+    REVERSED: '<s-badge>Reversed</s-badge>',
+  };
+
+  async function loadReview() {
+    $("review-table").loading = true;
+    $("review-error").hidden = true;
+    try {
+      var list = await api("/api/admin/commissions?view=" + reviewView());
+      $("review-empty").hidden = list.length > 0;
+      $("review-table").hidden = list.length === 0;
+      $("review-rows").innerHTML = list.map(function (c) {
+        var note = c.flagReason || c.reversedReason || (c.isNewCustomer === false ? "Returning customer" : "");
+        var actions = [];
+        if (c.status === "PENDING") actions.push('<s-button variant="secondary" data-approve="' + c.id + '">Approve</s-button>');
+        if (c.status === "PENDING" || c.status === "APPROVED") actions.push('<s-button variant="tertiary" tone="critical" data-reverse="' + c.id + '">Reverse</s-button>');
+        if (c.needsReview) actions.push('<s-button variant="tertiary" data-resolve="' + c.id + '">Mark handled</s-button>');
+        return "<s-table-row>" +
+          '<s-table-cell><s-stack gap="small-500"><s-text type="strong">' + esc(c.orderName || c.shopifyOrderId) + "</s-text>" +
+            '<s-text color="subdued">' + new Date(c.createdAt).toLocaleDateString() + " · " + (c.source === "COUPON" ? "code" : "link") + "</s-text></s-stack></s-table-cell>" +
+          "<s-table-cell>" + (STATUS_BADGE[c.status] || esc(c.status)) + (c.flagged || c.needsReview ? ' <s-badge tone="critical">Review</s-badge>' : "") + "</s-table-cell>" +
+          "<s-table-cell>" + esc(c.affiliate ? c.affiliate.name : "-") + "</s-table-cell>" +
+          "<s-table-cell>" + money(c.orderBase - (c.refundedBase || 0), c.currency) + "</s-table-cell>" +
+          "<s-table-cell>" + money(c.amount, c.currency) + " (" + c.commissionRate + "%)</s-table-cell>" +
+          "<s-table-cell>" + esc(note) + "</s-table-cell>" +
+          '<s-table-cell><s-stack direction="inline" gap="small">' + actions.join("") + "</s-stack></s-table-cell>" +
+          "</s-table-row>";
+      }).join("");
+    } catch (err) {
+      showError($("review-error"), err);
+    } finally {
+      $("review-table").loading = false;
+    }
+  }
+
+  async function reviewAction(kind, id, btn) {
+    btn.loading = true;
+    try {
+      await api("/api/admin/commissions/" + id + "/" + kind, { method: "PATCH", body: {} });
+      toast(kind === "approve" ? "Approved" : kind === "reverse" ? "Reversed" : "Marked as handled");
+      loadReview();
+    } catch (err) {
+      toast(err.message, true);
+      btn.loading = false;
+    }
+  }
+
+  // ---------- Settings ----------
+  function fillSettings() {
+    var s = state.settings;
+    $("s-brand").value = state.brandName || "";
+    $("s-landing").value = s.landingPath || "/";
+    $("s-rate").value = String(s.commissionRate);
+    $("s-hold").value = String(s.holdDays);
+    $("s-coupon").value = String(s.couponPercent);
+    $("s-new-only").checked = Boolean(s.newCustomersOnly);
+  }
+
+  async function saveSettings() {
+    var btn = $("settings-save");
+    btn.loading = true;
+    $("settings-error").hidden = true;
+    try {
+      var me = await api("/api/admin/settings", {
+        method: "PUT",
+        body: {
+          brandName: $("s-brand").value,
+          landingPath: $("s-landing").value,
+          commissionRate: $("s-rate").value,
+          holdDays: $("s-hold").value,
+          couponPercent: $("s-coupon").value,
+          newCustomersOnly: $("s-new-only").checked,
+        },
+      });
+      state.settings = me.settings;
+      state.brandName = me.brandName;
+      fillSettings();
+      toast("Settings saved");
+    } catch (err) {
+      showError($("settings-error"), err);
+    } finally {
+      btn.loading = false;
+    }
+  }
+
+  // ---------- start ----------
+  function route() { // (hoisted)
+    var p = window.location.pathname.replace(/\/+$/, "");
+    if (p === "/app/review") return "review";
+    if (p === "/app/settings") return "settings";
+    return "home";
+  }
+
+  async function start() {
+    var page = PAGE;
+
+    try {
+      var me = await api("/api/admin/me");
+      state.shop = me.shop;
+      state.brandName = me.brandName;
+      state.currency = me.currency || state.currency;
+      state.settings = me.settings;
+    } catch (err) {
+      showError($(page === "home" ? "home-error" : page + "-error"), err);
+      return;
+    }
+
+    if (page === "home") {
+      var dismissed = false;
+      try { dismissed = localStorage.getItem("affilink-setup-dismissed") === "1"; } catch (e) {}
+      $("setup-banner").hidden = dismissed;
+      resetGenerateForm();
+      loadReport();
+    } else if (page === "review") {
+      loadReview();
+    } else {
+      fillSettings();
+    }
+  }
+
+  // ---------- events ----------
+  // Elements of other screens aren't in the page, so only wire up what exists
+  function on(id, event, fn) { var el = $(id); if (el) el.addEventListener(event, fn); }
+  on("search", "input", renderRows);
+  on("generate-submit", "click", generateLink);
+  on("generate-copy", "click", function () { copy(this.dataset.link, "Link"); });
+  on("generate-modal", "hide", resetGenerateForm);
+  on("setup-open-theme", "click", openThemeEditor);
+  on("settings-open-theme", "click", openThemeEditor);
+  on("setup-banner", "dismiss", function () {
+    try { localStorage.setItem("affilink-setup-dismissed", "1"); } catch (e) {}
+  });
+
+  on("affiliate-rows", "click", function (e) {
+    var copyBtn = e.target.closest("[data-copy]");
+    if (copyBtn) {
+      e.stopPropagation();
+      var r = state.rows.find(function (x) { return String(x.id) === copyBtn.dataset.copy; });
+      if (r) copy(r.link, "Link");
+      return;
+    }
+    var open = e.target.closest("[data-open]");
+    if (open) openAffiliate(open.dataset.open);
+  });
+
+  on("a-copy-link", "click", function () { copy(state.current.link, "Link"); });
+  on("a-copy-code", "click", function () { copy(state.current.discountCode, "Code"); });
+  on("a-save", "click", function () {
+    updateAffiliate({ commissionRate: $("a-rate").value }, this);
+  });
+  on("a-toggle-status", "click", function () {
+    updateAffiliate({ status: state.current.status === "ACTIVE" ? "PAUSED" : "ACTIVE" }, this);
+  });
+  on("a-retry-discount", "click", async function () {
+    var btn = this;
+    btn.loading = true;
+    try {
+      await api("/api/admin/affiliates/" + state.current.id + "/discount", { method: "POST", body: {} });
+      toast("Discount code created");
+      shopify.modal.hide("affiliate-modal");
+      loadReport();
+    } catch (err) {
+      showError($("a-error"), err);
+    } finally {
+      btn.loading = false;
+    }
+  });
+
+  on("review-view", "change", loadReview);
+  on("review-rows", "click", function (e) {
+    var b = e.target.closest("[data-approve],[data-reverse],[data-resolve]");
+    if (!b) return;
+    if (b.dataset.approve) reviewAction("approve", b.dataset.approve, b);
+    else if (b.dataset.reverse) reviewAction("reverse", b.dataset.reverse, b);
+    else reviewAction("resolve", b.dataset.resolve, b);
+  });
+
+  on("settings-save", "click", saveSettings);
+
+  start();
+})();
+</script>
+</body>
+</html>

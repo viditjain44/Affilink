@@ -3,7 +3,7 @@ const router = express.Router();
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
-const Admin = require("../models/Admin");
+const Shop = require("../models/Shop");
 const Affiliate = require("../models/Affiliate");
 const Otp = require("../models/Otp");
 const { requireAuth } = require("../middleware/auth");
@@ -23,34 +23,30 @@ function hashCode(email, code) {
   return crypto.createHmac("sha256", process.env.JWT_SECRET).update(`${email}:${code}`).digest("hex");
 }
 
+// Which affiliate is logging in. One email can work with several brands, so the
+// influencer website sends the brand too ("brand": brand name or brand.myshopify.com).
+// Without a brand, their most recent active account is used.
+async function findAffiliateForLogin(email, brand, extraSelect) {
+  const filter = { email, status: "ACTIVE" };
+  const b = String(brand || "").trim().toLowerCase();
+  if (b) {
+    const shopDoc = await Shop.findOne({
+      $or: [{ shop: b }, { brandKey: b }],
+      uninstalledAt: null,
+    }).select("shop");
+    if (!shopDoc) return null;
+    filter.shop = shopDoc.shop;
+  }
+  let query = Affiliate.findOne(filter).sort({ createdAt: -1 });
+  if (extraSelect) query = query.select(extraSelect);
+  return query;
+}
+
 function signToken(id, role) {
   return jwt.sign({ id: String(id), role }, process.env.JWT_SECRET, {
     expiresIn: "7d",
   });
 }
-
-// POST /api/auth/admin/login
-router.post("/admin/login", async (req, res) => {
-  try {
-    const { email, password } = req.body;
-    if (!email || !password) {
-      return res.status(400).json({ message: "Email and password are required." });
-    }
-
-    const admin = await Admin.findOne({ email: email.toLowerCase() }).select("+passwordHash");
-    if (!admin || !(await bcrypt.compare(password, admin.passwordHash))) {
-      return res.status(401).json({ message: "Wrong email or password." });
-    }
-
-    res.json({
-      token: signToken(admin._id, "admin"),
-      admin: { id: admin._id, name: admin.name, email: admin.email },
-    });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Server error" });
-  }
-});
 
 // POST /api/auth/creator/login
 router.post("/creator/login", async (req, res) => {
@@ -60,7 +56,9 @@ router.post("/creator/login", async (req, res) => {
       return res.status(400).json({ message: "Email and password are required." });
     }
 
-    const affiliate = await Affiliate.findOne({ email: email.toLowerCase() }).select(
+    const affiliate = await findAffiliateForLogin(
+      String(email).trim().toLowerCase(),
+      req.body.brand,
       "+passwordHash"
     );
     if (
@@ -89,7 +87,7 @@ router.post("/creator/login", async (req, res) => {
   }
 });
 
-// POST /api/auth/creator/otp/send - body { email }: emails a 6-digit login code
+// POST /api/auth/creator/otp/send - body { email, brand? }: emails a 6-digit login code
 router.post("/creator/otp/send", async (req, res) => {
   try {
     const email = String(req.body?.email || "").trim().toLowerCase();
@@ -114,7 +112,7 @@ router.post("/creator/otp/send", async (req, res) => {
       return res.json({ message: OTP_SENT_MESSAGE });
     }
 
-    const affiliate = await Affiliate.findOne({ email, status: "ACTIVE" });
+    const affiliate = await findAffiliateForLogin(email, req.body?.brand);
     const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
     const expiresAt = new Date(Date.now() + OTP_MINUTES * 60 * 1000);
 
@@ -134,7 +132,14 @@ router.post("/creator/otp/send", async (req, res) => {
     });
 
     try {
-      await sendLoginCode({ to: email, name: affiliate.fullName, code, minutes: OTP_MINUTES });
+      const shopDoc = await Shop.findOne({ shop: affiliate.shop }).select("brandName").lean();
+      await sendLoginCode({
+        to: email,
+        name: affiliate.fullName,
+        brandName: shopDoc?.brandName,
+        code,
+        minutes: OTP_MINUTES,
+      });
     } catch (err) {
       console.error("[otp/send]", err.message);
       await Otp.deleteOne({ _id: otp._id }); // don't count a code that never arrived

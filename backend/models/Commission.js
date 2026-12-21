@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 // One commission per Shopify order
 const CommissionSchema = new mongoose.Schema(
   {
+    shop: { type: String, required: true, lowercase: true, index: true },
     affiliateId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Affiliate",
@@ -12,7 +13,7 @@ const CommissionSchema = new mongoose.Schema(
     refCode: { type: String, required: true },
 
     // Order info
-    shopifyOrderId: { type: String, required: true, unique: true }, // stops double-counting
+    shopifyOrderId: { type: String, required: true }, // unique per shop (index below) - stops double-counting
     orderName: { type: String }, // e.g. "#1042"
     orderBase: { type: Number, required: true }, // amount commission is calculated on
     currency: { type: String, default: "INR" },
@@ -20,7 +21,7 @@ const CommissionSchema = new mongoose.Schema(
     customerEmail: { type: String, lowercase: true },
     source: { type: String, enum: ["LINK", "COUPON"], required: true },
     // Was this the customer's first order on the store? (null = couldn't check)
-    // Informational, unless COMMISSION_NEW_CUSTOMERS_ONLY=true - then returning
+    // Informational, unless the brand turned on "new customers only" - then returning
     // customers are recorded as REVERSED with 0 commission
     isNewCustomer: { type: Boolean, default: null },
 
@@ -34,6 +35,7 @@ const CommissionSchema = new mongoose.Schema(
 
     status: {
       type: String,
+      // PAID only appears on commissions recorded before payouts were removed from the app
       enum: ["PENDING", "APPROVED", "PAID", "REVERSED"],
       default: "PENDING",
       index: true,
@@ -47,9 +49,10 @@ const CommissionSchema = new mongoose.Schema(
 
     approvedAt: { type: Date },
     paidAt: { type: Date },
-    payoutId: { type: mongoose.Schema.Types.ObjectId, ref: "Payout" },
   },
   { timestamps: true }
 );
+
+CommissionSchema.index({ shop: 1, shopifyOrderId: 1 }, { unique: true });
 
 module.exports = mongoose.model("Commission", CommissionSchema);

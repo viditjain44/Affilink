@@ -4,7 +4,7 @@ const mongoose = require("mongoose");
 const Affiliate = require("../models/Affiliate");
 const Click = require("../models/Click");
 const Commission = require("../models/Commission");
-const Payout = require("../models/Payout");
+const Shop = require("../models/Shop");
 const { requireAuth } = require("../middleware/auth");
 const { round2 } = require("../services/commissionCalculator");
 const { buildAffiliateLink } = require("../services/affiliateLink");
@@ -31,10 +31,13 @@ router.get("/me", async (req, res) => {
   try {
     const affiliate = await Affiliate.findById(req.user.id);
     if (!affiliate) return res.status(404).json({ message: "Account not found" });
+    const shopDoc = await Shop.findOne({ shop: affiliate.shop }).lean();
 
     res.json({
       affiliate: profileOf(affiliate),
-      trackingLink: buildAffiliateLink(affiliate),
+      brand: shopDoc ? { name: shopDoc.brandName, storeUrl: shopDoc.storeUrl, currency: shopDoc.currency } : null,
+      trackingLink: shopDoc ? buildAffiliateLink(affiliate, shopDoc) : null,
+      discountCode: affiliate.couponCode || null,
     });
   } catch (err) {
     console.error(err);
@@ -126,20 +129,7 @@ router.get("/commissions", async (req, res) => {
   }
 });
 
-// GET /api/creator/payouts - money they've been paid
-router.get("/payouts", async (req, res) => {
-  try {
-    const payouts = await Payout.find({ affiliateId: req.user.id })
-      .select("-commissionIds")
-      .sort({ paidAt: -1 });
-    res.json(payouts);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Server error" });
-  }
-});
-
-// PATCH /api/creator/payout-details - save UPI / bank details
+// PATCH /api/creator/payout-details - save UPI / bank details (shown to the brand, who pays)
 router.patch("/payout-details", async (req, res) => {
   try {
     // Empty string clears a field

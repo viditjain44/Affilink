@@ -1,0 +1,54 @@
+# Shopify app configuration. Sent to Shopify with:  npm run deploy  (shopify app deploy)
+# Fill in client_id (Dev Dashboard > your app) and replace YOUR-APP-URL with the address
+# where backend/ is hosted (e.g. https://affilink.vercel.app). During `npm run dev` the
+# Shopify CLI swaps in a temporary tunnel address on its own.
+
+name = "Affilink"
+client_id = "PASTE-YOUR-CLIENT-ID-HERE"
+application_url = "https://YOUR-APP-URL"
+embedded = true
+
+[build]
+automatically_update_urls_on_dev = true
+include_config_on_deploy = true
+
+[access_scopes]
+# read_orders + read_customers: match orders to influencers, spot returning customers
+# write_discounts: create each influencer's discount code
+scopes = "read_orders,read_customers,write_discounts"
+
+[auth]
+redirect_urls = ["https://YOUR-APP-URL/auth/callback"]
+
+[webhooks]
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  topics = ["orders/paid"]
+  uri = "/webhooks/orders-paid"
+
+  [[webhooks.subscriptions]]
+  topics = ["refunds/create"]
+  uri = "/webhooks/refunds-create"
+
+  [[webhooks.subscriptions]]
+  topics = ["orders/cancelled"]
+  uri = "/webhooks/orders-cancelled"
+
+  [[webhooks.subscriptions]]
+  topics = ["app/uninstalled"]
+  uri = "/webhooks/app-uninstalled"
+
+  # Privacy webhooks every App Store app must handle
+  [[webhooks.subscriptions]]
+  compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+  uri = "/webhooks/compliance"
+
+# Storefront click tracking: brand.com/apps/affilink/click -> YOUR-APP-URL/proxy/click
+[app_proxy]
+url = "https://YOUR-APP-URL/proxy"
+subpath = "affilink"
+prefix = "apps"
+
+[pos]
+embedded = false

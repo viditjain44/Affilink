@@ -1,39 +1,29 @@
 const mongoose = require("mongoose");
 
-// These fields will later be merged into the Creators Club "Creator" model
+// An influencer working with one brand. The same person working with two brands
+// has two rows (one per shop), each with its own link, code and commission rate.
 const AffiliateSchema = new mongoose.Schema(
   {
+    shop: { type: String, required: true, lowercase: true, index: true }, // "brand.myshopify.com"
+
     fullName: { type: String, required: true, trim: true },
-    email: {
-      type: String,
-      required: true,
-      unique: true,
-      trim: true,
-      lowercase: true,
-    },
-    // Indian mobile, saved as "+91XXXXXXXXXX" (affiliates created before this field have none)
+    email: { type: String, required: true, trim: true, lowercase: true },
+    // Saved with country code, e.g. "+919876543210" (optional)
     mobile: { type: String, trim: true },
-    // Optional: people signing up from the public "generate link" page don't give this
     instagramUsername: { type: String, trim: true },
 
-    // Login (never returned in queries unless asked for)
+    // Login with password (older accounts; new ones log in with an email code)
     passwordHash: { type: String, select: false },
 
-    // Tracking
-    refCode: {
-      type: String,
-      required: true,
-      unique: true,
-      uppercase: true,
-      trim: true,
-    },
-    couponCode: { type: String, uppercase: true, trim: true }, // set when coupon is created
+    // Tracking: refCode is unique across ALL brands, so a link or click can always
+    // be matched to exactly one affiliate
+    refCode: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    couponCode: { type: String, uppercase: true, trim: true }, // set when the discount is created
     shopifyDiscountId: { type: String },
 
-    // Commission
     commissionRate: { type: Number, default: 10, min: 0, max: 100 }, // percent
 
-    // Where to send their money
+    // Where the brand sends their money (the brand pays outside the app)
     payoutDetails: {
       upiId: { type: String, trim: true },
       accountHolderName: { type: String, trim: true },
@@ -41,23 +31,21 @@ const AffiliateSchema = new mongoose.Schema(
       ifsc: { type: String, trim: true, uppercase: true },
     },
 
-    status: {
-      type: String,
-      enum: ["ACTIVE", "PAUSED"],
-      default: "ACTIVE",
-    },
+    status: { type: String, enum: ["ACTIVE", "PAUSED"], default: "ACTIVE" },
     lastLoginAt: { type: Date },
   },
   { timestamps: true }
 );
 
-// Coupon codes must be unique, but only check affiliates that actually have one
+// One affiliate per email per brand
+AffiliateSchema.index({ shop: 1, email: 1 }, { unique: true });
+// Discount codes are unique within a store
 AffiliateSchema.index(
-  { couponCode: 1 },
+  { shop: 1, couponCode: 1 },
   { unique: true, partialFilterExpression: { couponCode: { $type: "string" } } }
 );
 AffiliateSchema.index(
-  { instagramUsername: 1 },
+  { shop: 1, instagramUsername: 1 },
   { unique: true, partialFilterExpression: { instagramUsername: { $type: "string" } } }
 );
 

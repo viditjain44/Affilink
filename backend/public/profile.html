@@ -182,7 +182,7 @@
         </table>
       </div>
       <div class="empty" id="noOrders" hidden>No orders yet. Share your link to get started.</div>
-      <p class="muted" style="margin:14px 0 0">Pending = inside the 7-day return window. Approved = ready to be paid. Order amount is the product price after discounts, without tax and shipping.</p>
+      <p class="muted" style="margin:14px 0 0">Pending = inside the brand's return window. Approved = ready to be paid. Order amount is the product price after discounts, without tax and shipping.</p>
     </section>
 
     <section class="card">
@@ -223,7 +223,7 @@
     const TOKEN_KEY = "xtovia_creator_token";
     const RESEND_SECONDS = 60;
     const $ = (id) => document.getElementById(id);
-    const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
+    let money = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
     const count = new Intl.NumberFormat("en-IN");
     const date = (d) => (d ? new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "–");
     const STATUS_LABEL = { PENDING: "Pending", APPROVED: "Approved", PAID: "Paid", REVERSED: "Cancelled / refunded" };
@@ -377,7 +377,10 @@
       if (!me || !stats || !orders) return;
 
       fillDetails(me.affiliate);
-      $("myLink").value = me.trackingLink;
+      if (me.brand && me.brand.currency) {
+        try { money = new Intl.NumberFormat("en-IN", { style: "currency", currency: me.brand.currency, maximumFractionDigits: 2 }); } catch (e) {}
+      }
+      $("myLink").value = me.trackingLink || "";
       $("copyLink").textContent = "Copy";
 
       $("sClicks").textContent = count.format(stats.totalClicks);

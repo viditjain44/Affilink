@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 
 const ClickSchema = new mongoose.Schema(
   {
+    shop: { type: String, required: true, lowercase: true, index: true },
     affiliateId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Affiliate",

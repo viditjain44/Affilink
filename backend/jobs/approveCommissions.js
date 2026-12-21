@@ -1,21 +1,25 @@
 const cron = require("node-cron");
+const Shop = require("../models/Shop");
 const Commission = require("../models/Commission");
 
-// Approves pending commissions once the return window has passed
-// (flagged ones stay pending until you review them)
+// Approves pending commissions once each brand's return window (Settings > Approval wait)
+// has passed. Flagged ones stay pending until the brand reviews them.
 async function approveDueCommissions() {
-  const holdDays = Number(process.env.COMMISSION_HOLD_DAYS || 7);
-  const cutoff = new Date(Date.now() - holdDays * 24 * 60 * 60 * 1000);
+  const shops = await Shop.find({ uninstalledAt: null }).select("shop settings.holdDays").lean();
+  let approved = 0;
 
-  const result = await Commission.updateMany(
-    { status: "PENDING", flagged: false, needsReview: false, createdAt: { $lte: cutoff } },
-    { status: "APPROVED", approvedAt: new Date() }
-  );
-
-  if (result.modifiedCount) {
-    console.log(`[approveCommissions] Approved ${result.modifiedCount} commission(s)`);
+  for (const s of shops) {
+    const holdDays = Number(s.settings?.holdDays ?? 7);
+    const cutoff = new Date(Date.now() - holdDays * 24 * 60 * 60 * 1000);
+    const result = await Commission.updateMany(
+      { shop: s.shop, status: "PENDING", flagged: false, needsReview: false, createdAt: { $lte: cutoff } },
+      { status: "APPROVED", approvedAt: new Date() }
+    );
+    approved += result.modifiedCount;
   }
-  return result.modifiedCount;
+
+  if (approved) console.log(`[approveCommissions] Approved ${approved} commission(s)`);
+  return approved;
 }
 
 // Runs every day at 02:00 (local server only - on Vercel, vercel.json schedules
